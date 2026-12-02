@@ -9,3 +9,4 @@
 # Hindustan Times Kolkata | en | https://www.hindustantimes.com/feeds/rss/cities/kolkata-news/rssfeed.xml
 # Millennium Post Kolkata | en | https://www.millenniumpost.in/feed/
 # SBS Bangla (Australia) | bn | https://www.sbs.com.au/language/bangla/en/feed
+Hindustan Times Kolkata | en | https://www.hindustantimes.com/feeds/rss/cities/kolkata-news/rssfeed.xml
