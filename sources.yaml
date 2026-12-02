@@ -1,0 +1,93 @@
+# Official Kolkata Bengali, Kolkata English & International Bangla portals (excluding Bangladesh)
+blocked_domains:
+  - ".bd"
+  - "prothomalo.com"
+  - "bdnews24.com"
+  - "thedailystar.net"
+  - "jugantor.com"
+  - "kalerkantho.com"
+  - "ittefaq.com.bd"
+  - "samakal.com"
+  - "dhakatribune.com"
+
+sources:
+  # Kolkata Bengali Dailies
+  - name: "Anandabazar Patrika"
+    lang: "bn"
+    region: "kolkata"
+    feed_url: "https://www.anandabazar.com/rss/west-bengal/kolkata"
+    fallback_url: "https://www.anandabazar.com/west-bengal/kolkata"
+
+  - name: "Sangbad Pratidin"
+    lang: "bn"
+    region: "kolkata"
+    feed_url: "https://www.sangbadpratidin.in/category/kolkata/feed/"
+    fallback_url: "https://www.sangbadpratidin.in/category/kolkata/"
+
+  - name: "Ei Samay"
+    lang: "bn"
+    region: "kolkata"
+    feed_url: "https://eisamay.com/rssfeedstopstories.cms"
+    fallback_url: "https://eisamay.com/"
+
+  - name: "Bartaman Patrika"
+    lang: "bn"
+    region: "kolkata"
+    feed_url: "https://bartamanpatrika.com/rss"
+    fallback_url: "https://bartamanpatrika.com/"
+
+  - name: "Aajkaal"
+    lang: "bn"
+    region: "kolkata"
+    feed_url: "https://www.aajkaal.in/rss/kolkata"
+    fallback_url: "https://www.aajkaal.in/kolkata"
+
+  # Kolkata English Dailies
+  - name: "The Telegraph India"
+    lang: "en"
+    region: "kolkata"
+    feed_url: "https://www.telegraphindia.com/feeds/rss/west-bengal/calcutta"
+    fallback_url: "https://www.telegraphindia.com/west-bengal/calcutta"
+
+  - name: "The Statesman"
+    lang: "en"
+    region: "kolkata"
+    feed_url: "https://www.thestatesman.com/cities/kolkata/feed"
+    fallback_url: "https://www.thestatesman.com/cities/kolkata"
+
+  - name: "The Times of India (Kolkata)"
+    lang: "en"
+    region: "kolkata"
+    feed_url: "https://timesofindia.indiatimes.com/rssfeeds/-2128830821.cms"
+    fallback_url: "https://timesofindia.indiatimes.com/city/kolkata"
+
+  - name: "The Indian Express (Kolkata)"
+    lang: "en"
+    region: "kolkata"
+    feed_url: "https://indianexpress.com/section/cities/kolkata/feed/"
+    fallback_url: "https://indianexpress.com/section/cities/kolkata/"
+
+  - name: "The Hindu (West Bengal)"
+    lang: "en"
+    region: "kolkata"
+    feed_url: "https://www.thehindu.com/news/national/west-bengal/feeder/default.rss"
+    fallback_url: "https://www.thehindu.com/news/national/west-bengal/"
+
+  # International Digital Bangla (Excluding Bangladesh)
+  - name: "BBC News Bangla"
+    lang: "bn"
+    region: "international"
+    feed_url: "https://feeds.bbci.co.uk/bengali/rss.xml"
+    fallback_url: "https://www.bbc.com/bengali"
+
+  - name: "Deutsche Welle Bangla"
+    lang: "bn"
+    region: "international"
+    feed_url: "https://rss.dw.com/rdf/rss-ben-all"
+    fallback_url: "https://www.dw.com/bn/"
+
+  - name: "Voice of America Bangla"
+    lang: "bn"
+    region: "international"
+    feed_url: "https://www.voabangla.com/api/z$q_ye$q_m"
+    fallback_url: "https://www.voabangla.com/"
