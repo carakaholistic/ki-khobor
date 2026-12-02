@@ -1,0 +1,46 @@
+name: Ki Khobor Serverless News Feed
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # Scans all official sources every 30 minutes
+  workflow_dispatch:          # Allows instant manual run from GitHub UI
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-feed"
+  cancel-in-progress: true
+
+jobs:
+  scrape-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Scrape, strip ads, deduplicate & generate gists
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python scraper.py
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./public
+
+      - name: Deploy feed.json to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
