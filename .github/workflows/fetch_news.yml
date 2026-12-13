@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  scrape-and-publish:
+  scrape:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -37,10 +37,17 @@ jobs:
         run: python scraper.py
 
       - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: ./public
 
+  deploy:
+    needs: scrape
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy feed.json to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
