@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """
-Ki Khobor? — Serverless News Scraper v2
-- Strict 36-hour freshness filter (discards articles older than 36 hours)
-- Reads both sources.yaml AND easy one-line feeds.txt
-- Strips ads via Trafilatura, deduplicates clusters, generates crisp gists
+Ki Khobor? — Serverless News Scraper v3
+- Single master portal list: reads feeds.txt as authoritative source (falls back to sources.yaml)
+- Strict 36-hour freshness filter & Bangladesh (.bd) exclusion
+- Strips ads via Trafilatura (with clean RSS summary fallback for paywalled articles like Mint)
+- Deduplicates clusters, generates crisp gists, and exports active portal list for Source Filter
+- Includes compliant, polite Kolkata online newspaper discovery (read-only public RSS check)
 """
 
 from __future__ import annotations
 
 import hashlib
+import html as html_lib
 import json
 import os
 import re
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -28,15 +32,62 @@ from sklearn.metrics.pairwise import cosine_similarity
 HTTP_TIMEOUT = 8.0
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ARTICLE_CHARS = 35_000
-MAX_FEED_ARTICLES = 120
+MAX_FEED_ARTICLES = 240
 MAX_PER_SOURCE = 12
 MAX_AGE_HOURS = 36
 SIMILARITY_THRESHOLD = 0.58
 
 USER_AGENT = (
-    "Mozilla/5.0 (compatible; KiKhoborPersonalReader/2.0; "
+    "Mozilla/5.0 (compatible; KiKhoborPersonalReader/3.0; "
     "+https://github.com/carakaholistic/ki-khobor)"
 )
+
+DEFAULT_BLOCKED_DOMAINS = [
+    ".bd",
+    "prothomalo.com",
+    "bdnews24.com",
+    "thedailystar.net",
+    "jugantor.com",
+    "kalerkantho.com",
+    "ittefaq.com.bd",
+    "samakal.com",
+    "dhakatribune.com",
+]
+
+DISCOVERY_EXCLUDED_HOSTS = {
+    "news.google.com",
+    "google.com",
+    "youtube.com",
+    "youtu.be",
+    "facebook.com",
+    "instagram.com",
+    "x.com",
+    "twitter.com",
+    "msn.com",
+    "yahoo.com",
+    "reddit.com",
+    "linkedin.com",
+    "wikipedia.org",
+    "epaper.thestatesman.com",
+}
+
+
+def normalize_domain(url_or_host: str) -> str:
+    raw = (url_or_host or "").strip().lower()
+    if not raw:
+        return ""
+    if "site:" in raw:
+        m = re.search(r"site:([a-z0-9.-]+)", raw)
+        if m:
+            raw = m.group(1)
+    if "://" in raw:
+        host = (urlparse(raw).hostname or "").lower()
+    else:
+        host = raw.split("/")[0].split(":")[0].lower()
+    for prefix in ("www.", "m.", "amp.", "feeds.", "rss.", "epaper."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    return host
 
 
 def is_blocked(url: str, blocked_domains: list[str]) -> bool:
@@ -79,27 +130,17 @@ def clean_whitespace(text: str) -> str:
     return text.strip()
 
 
+def strip_html(raw: str) -> str:
+    text = html_lib.unescape(raw or "")
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"https?://\S+", " ", text)
+    return clean_whitespace(text)
+
+
 def load_all_sources() -> tuple[list[str], list[dict[str, str]]]:
-    blocked: list[str] = [".bd"]
+    blocked: list[str] = list(DEFAULT_BLOCKED_DOMAINS)
     sources: list[dict[str, str]] = []
     seen_feeds: set[str] = set()
-
-    yaml_path = Path("sources.yaml")
-    if yaml_path.exists():
-        cfg = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
-        blocked = cfg.get("blocked_domains", blocked)
-        for src in cfg.get("sources", []):
-            url = (src.get("feed_url") or "").strip()
-            if url and url not in seen_feeds:
-                seen_feeds.add(url)
-                sources.append(
-                    {
-                        "name": src.get("name", "News").strip(),
-                        "lang": src.get("lang", "en").strip().lower(),
-                        "region": src.get("region", "kolkata").strip().lower(),
-                        "feed_url": url,
-                    }
-                )
 
     feeds_txt = Path("feeds.txt")
     if feeds_txt.exists():
@@ -108,20 +149,62 @@ def load_all_sources() -> tuple[list[str], list[dict[str, str]]]:
             if not line or line.startswith("#"):
                 continue
             parts = [p.strip() for p in line.split("|")]
-            if len(parts) >= 3:
-                name, lang, url = parts[0], parts[1].lower(), parts[2]
-                if url and url not in seen_feeds:
+            if len(parts) >= 4:
+                name, lang, region, url = parts[0], parts[1].lower(), parts[2].lower(), parts[3]
+            elif len(parts) == 3:
+                name, lang, region, url = parts[0], parts[1].lower(), "custom", parts[2]
+            else:
+                continue
+            if url and url not in seen_feeds and not is_blocked(url, blocked):
+                seen_feeds.add(url)
+                sources.append(
+                    {
+                        "name": name,
+                        "lang": "bn" if lang.startswith("bn") else "en",
+                        "region": region or "kolkata",
+                        "feed_url": url,
+                    }
+                )
+
+    # Fallback to sources.yaml only if feeds.txt is missing or empty
+    if not sources:
+        yaml_path = Path("sources.yaml")
+        if yaml_path.exists():
+            cfg = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
+            blocked = cfg.get("blocked_domains", blocked)
+            for src in cfg.get("sources", []):
+                url = (src.get("feed_url") or "").strip()
+                if url and url not in seen_feeds and not is_blocked(url, blocked):
                     seen_feeds.add(url)
                     sources.append(
                         {
-                            "name": name,
-                            "lang": "bn" if lang.startswith("bn") else "en",
-                            "region": "custom",
+                            "name": src.get("name", "News").strip(),
+                            "lang": src.get("lang", "en").strip().lower(),
+                            "region": src.get("region", "kolkata").strip().lower(),
                             "feed_url": url,
                         }
                     )
 
     return blocked, sources
+
+
+def build_portal_registry(sources: list[dict[str, str]]) -> list[dict[str, str]]:
+    registry: list[dict[str, str]] = []
+    seen_names: set[str] = set()
+    for src in sources:
+        name = src["name"].strip()
+        key = name.lower()
+        if not name or key in seen_names:
+            continue
+        seen_names.add(key)
+        registry.append(
+            {
+                "name": name,
+                "domain": normalize_domain(src["feed_url"]),
+                "lang": src["lang"],
+            }
+        )
+    return registry
 
 
 def discover_feed_url(client: httpx.Client, url: str) -> str:
@@ -175,6 +258,18 @@ def fetch_ad_free_text(client: httpx.Client, url: str) -> str:
     if len(cleaned) < 120 or len(cleaned) > MAX_ARTICLE_CHARS:
         return ""
     return cleaned
+
+
+def extract_rss_summary(entry: dict[str, Any], title: str) -> str:
+    raw = ""
+    if entry.get("content") and isinstance(entry["content"], list):
+        raw = entry["content"][0].get("value", "") or ""
+    if not raw:
+        raw = entry.get("summary") or entry.get("description") or ""
+    cleaned = strip_html(raw)
+    if len(cleaned) < 40 or cleaned.lower() == title.lower():
+        return ""
+    return cleaned[:MAX_ARTICLE_CHARS]
 
 
 def extractive_gist(text: str, lang: str) -> str:
@@ -266,7 +361,63 @@ def deduplicate_and_select_best(articles: list[dict[str, Any]]) -> list[dict[str
     return unique_best
 
 
-def write_status_page(out_dir: Path, article_count: int, generated_at: str) -> None:
+def discover_kolkata_suggestion(
+    client: httpx.Client,
+    sources: list[dict[str, str]],
+    blocked: list[str],
+) -> dict[str, str] | None:
+    """
+    Polite, read-only public RSS check for newer Bengali or English Kolkata news sources.
+    Uses only 2 standard public Google News RSS queries (no scraping or aggressive probing),
+    so it never triggers anti-bot blocks or ToS issues.
+    """
+    existing_domains = {normalize_domain(s["feed_url"]) for s in sources}
+    existing_names = {s["name"].strip().lower() for s in sources}
+
+    discovery_feeds = [
+        ("en", "https://news.google.com/rss/search?q=Kolkata+news+when:7d&hl=en-IN&gl=IN&ceid=IN:en"),
+        ("bn", "https://news.google.com/rss/search?q=%E0%A6%95%E0%A6%B2%E0%A6%95%E0%A6%BE%E0%A6%A4%E0%A6%BE+%E0%A6%96%E0%A6%AC%E0%A6%B0+when:7d&hl=bn&gl=IN&ceid=IN:bn"),
+    ]
+
+    counts: Counter[str] = Counter()
+    meta: dict[str, dict[str, str]] = {}
+
+    for lang, feed_url in discovery_feeds:
+        try:
+            resp = client.get(feed_url, follow_redirects=True)
+            if resp.status_code != 200:
+                continue
+            parsed = feedparser.parse(resp.text)
+        except Exception:
+            continue
+
+        for entry in parsed.entries[:40]:
+            src_obj = entry.get("source") or {}
+            src_name = clean_whitespace(str(src_obj.get("title") or ""))
+            src_href = str(src_obj.get("href") or "").strip()
+            if not src_name or not src_href:
+                continue
+            if is_blocked(src_href, blocked):
+                continue
+            dom = normalize_domain(src_href)
+            if not dom or dom in DISCOVERY_EXCLUDED_HOSTS:
+                continue
+            if any(dom == ex or dom.endswith(f".{ex}") or ex.endswith(f".{dom}") for ex in existing_domains if ex):
+                continue
+            if src_name.lower() in existing_names:
+                continue
+            counts[dom] += 1
+            if dom not in meta:
+                meta[dom] = {"name": src_name, "url": f"https://{dom}", "lang": lang}
+
+    if not counts:
+        return None
+
+    best_dom, _ = counts.most_common(1)[0]
+    return meta[best_dom]
+
+
+def write_status_page(out_dir: Path, article_count: int, portal_count: int, generated_at: str) -> None:
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -284,7 +435,8 @@ def write_status_page(out_dir: Path, article_count: int, generated_at: str) -> N
   <main>
     <h1>Ki Khobor?</h1>
     <p>Serverless News Feed (Last 36 Hours Only) is live and healthy.</p>
-    <p><strong>Fresh articles (&le;36h):</strong> {article_count} &middot; <strong>Updated (UTC):</strong> {generated_at}</p>
+    <p><strong>Fresh articles (&le;36h):</strong> {article_count} &middot; <strong>Active portals:</strong> {portal_count}</p>
+    <p><strong>Updated (UTC):</strong> {generated_at}</p>
     <p><a href="./feed.json">Inspect feed.json</a></p>
   </main>
 </body>
@@ -294,6 +446,7 @@ def write_status_page(out_dir: Path, article_count: int, generated_at: str) -> N
 
 def main() -> None:
     blocked, sources = load_all_sources()
+    portals = build_portal_registry(sources)
     now_utc = datetime.now(timezone.utc)
     raw_articles: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
@@ -324,6 +477,8 @@ def main() -> None:
 
                 body = fetch_ad_free_text(client, link)
                 if not body:
+                    body = extract_rss_summary(entry, title)
+                if not body:
                     continue
 
                 seen_urls.add(link)
@@ -350,6 +505,8 @@ def main() -> None:
                 article["headline"], article["full_text"], article["lang"], client
             )
 
+        suggested_source = discover_kolkata_suggestion(client, sources, blocked)
+
     out_dir = Path("public")
     out_dir.mkdir(parents=True, exist_ok=True)
     generated_at = now_utc.isoformat()
@@ -358,14 +515,16 @@ def main() -> None:
         "max_age_hours": MAX_AGE_HOURS,
         "generated_at": generated_at,
         "count": len(deduped),
+        "portals": portals,
+        "suggested_source": suggested_source,
         "articles": deduped,
     }
     (out_dir / "feed.json").write_text(
         json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
-    write_status_page(out_dir, len(deduped), generated_at)
-    print(f"Published {len(deduped)} fresh (<=36h) articles to public/feed.json")
+    write_status_page(out_dir, len(deduped), len(portals), generated_at)
+    print(f"Published {len(deduped)} fresh (<=36h) articles from {len(portals)} portals to public/feed.json")
 
 
 if __name__ == "__main__":
