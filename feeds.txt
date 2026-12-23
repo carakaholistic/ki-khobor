@@ -1,12 +1,88 @@
 # ==============================================================================
-# Ki Khobor? — Easy Feed List (Add 1 new portal per line, then click Commit!)
-# Format:   Newspaper Name | bn or en | Official RSS feed URL (or section URL)
-# Lines starting with # are ignored. Bangladesh (.bd) domains are auto-blocked.
+
+# Ki Khobor? — Master News Portal & Feed List (SINGLE SOURCE OF TRUTH)
+
 # ==============================================================================
 
-# Example extra portals you can uncomment or add below:
-# Uttarbanga Sambad | bn | https://uttarbangasambad.com/feed/
-# Hindustan Times Kolkata | en | https://www.hindustantimes.com/feeds/rss/cities/kolkata-news/rssfeed.xml
-# Millennium Post Kolkata | en | https://www.millenniumpost.in/feed/
-# SBS Bangla (Australia) | bn | https://www.sbs.com.au/language/bangla/en/feed
-Hindustan Times Kolkata | en | https://www.hindustantimes.com/feeds/rss/cities/kolkata-news/rssfeed.xml
+# Format:   Newspaper Name | bn or en | region | Official RSS Feed URL
+
+#           (3-column format "Name | bn or en | URL" also works automatically)
+
+# Rules:    - Lines starting with # are ignored.
+
+#           - Bangladesh (.bd) domains are automatically blocked.
+
+#           - Edit, add, or comment out (#) any newspaper right here, then Commit.
+
+# ==============================================================================
+
+
+
+# === BANGLA NEWSPAPERS ===
+
+Sangbad Pratidin | bn | kolkata | https://www.sangbadpratidin.in/category/kolkata/feed/
+
+Sangbad Pratidin | bn | bengal | https://www.sangbadpratidin.in/feed/
+
+Ei Samay | bn | kolkata | https://eisamay.com/rssfeedstopstories.cms
+
+Anandabazar Patrika | bn | kolkata | https://www.anandabazar.com/rss/west-bengal/kolkata
+
+Bartaman Patrika | bn | kolkata | https://bartamanpatrika.com/rss
+
+Aajkaal | bn | kolkata | https://www.aajkaal.in/rss/kolkata
+
+# Note: Dainik Statesman is published solely as a scanned/PDF e-paper
+
+# (https://epaper.thestatesman.com/t/9256) with no public text website or RSS feed.
+
+
+
+# === ENGLISH NEWSPAPERS ===
+
+The Times of India | en | kolkata | https://timesofindia.indiatimes.com/rssfeeds/-2128830821.cms
+
+The Times of India | en | national | https://timesofindia.indiatimes.com/rssfeedstopstories.cms
+
+Hindustan Times | en | kolkata | https://www.hindustantimes.com/feeds/rss/cities/kolkata-news/rssfeed.xml
+
+Hindustan Times | en | national | https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml
+
+The Hindu | en | bengal | https://www.thehindu.com/news/national/west-bengal/feeder/default.rss
+
+The Hindu | en | national | https://www.thehindu.com/news/national/feeder/default.rss
+
+The Telegraph India | en | kolkata | https://www.telegraphindia.com/feeds/rss/west-bengal/calcutta
+
+The Statesman | en | kolkata | https://www.thestatesman.com/cities/kolkata/feed
+
+The Statesman | en | national | https://www.thestatesman.com/feed
+
+The Asian Age | en | national | https://www.asianage.com/rss_feed/
+
+The Asian Age | en | national | https://news.google.com/rss/search?q=site:asianage.com&hl=en-IN&gl=IN&ceid=IN:en
+
+The Indian Express | en | kolkata | https://indianexpress.com/section/cities/kolkata/feed/
+
+The Indian Express | en | national | https://indianexpress.com/section/india/feed/
+
+The Economic Times | en | national | https://economictimes.indiatimes.com/rssfeedstopstories.cms
+
+Business Standard | en | national | https://www.business-standard.com/rss/home_page_top_stories.rss
+
+Mint | en | national | https://www.livemint.com/rss/news
+
+
+
+# === INTERNATIONAL BANGLA ===
+
+BBC News Bangla | bn | international | https://feeds.bbci.co.uk/bengali/rss.xml
+
+Deutsche Welle Bangla | bn | international | https://rss.dw.com/rdf/rss-ben-all
+
+Voice of America Bangla | bn | international | https://www.voabangla.com/api/z$q_ye$q_m
+
+
+
+# === CUSTOM PORTALS (Added via App "Add New News Portal" or Manually Below) ===
+
