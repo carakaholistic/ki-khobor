@@ -12,7 +12,9 @@
 
 #           - Bangladesh (.bd) domains are automatically blocked.
 
-#           - Edit, add, or comment out (#) any newspaper right here, then Commit.
+#           - If a direct RSS feed is blocked/unavailable, scraper.py automatically
+
+#             falls back to Google News RSS for that exact newspaper domain.
 
 # ==============================================================================
 
@@ -52,15 +54,15 @@ The Hindu | en | bengal | https://www.thehindu.com/news/national/west-bengal/fee
 
 The Hindu | en | national | https://www.thehindu.com/news/national/feeder/default.rss
 
-The Telegraph India | en | kolkata | https://www.telegraphindia.com/feeds/rss/west-bengal/calcutta
+The Telegraph | en | kolkata | https://www.telegraphindia.com/rss.xml
+
+The Telegraph | en | kolkata | https://www.telegraphindia.com/feeds/rss/west-bengal/calcutta
 
 The Statesman | en | kolkata | https://www.thestatesman.com/cities/kolkata/feed
 
 The Statesman | en | national | https://www.thestatesman.com/feed
 
 The Asian Age | en | national | https://www.asianage.com/rss_feed/
-
-The Asian Age | en | national | https://news.google.com/rss/search?q=site:asianage.com&hl=en-IN&gl=IN&ceid=IN:en
 
 The Indian Express | en | kolkata | https://indianexpress.com/section/cities/kolkata/feed/
 
@@ -85,4 +87,3 @@ Voice of America Bangla | bn | international | https://www.voabangla.com/api/z$q
 
 
 # === CUSTOM PORTALS (Added via App "Add New News Portal" or Manually Below) ===
-
