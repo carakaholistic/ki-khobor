@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """
-Ki Khobor? — Serverless News Scraper v3
+Ki Khobor? — Serverless News Scraper v3.2
 - Single master portal list: reads feeds.txt as authoritative source (falls back to sources.yaml)
+- Strictly allows Kolkata, Howrah, South Bengal & generalized National/International editions;
+  blocks other Indian city/state edition URL paths (Delhi, Mumbai, Bengaluru, Chennai, etc.)
+- Browser-compatible headers so Indian news WAFs (ABP Group / Cloudflare) do not return 403
+- Automatic Google News site-RSS fallback (Kolkata/Howrah/South Bengal first, then generalized
+  national version if none available) whenever any newspaper's direct RSS feed returns 0 articles
+- Clean reader-proxy fallback (r.jina.ai) for Google News JS redirects & Cloudflare-protected articles
 - Strict 36-hour freshness filter & Bangladesh (.bd) exclusion
-- Strips ads via Trafilatura (with clean RSS summary fallback for paywalled articles like Mint)
-- Deduplicates clusters, generates crisp gists, and exports active portal list for Source Filter
-- Includes compliant, polite Kolkata online newspaper discovery (read-only public RSS check)
+- Exports active portal list for Filter News Source + polite monthly Kolkata discovery suggestion
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote_plus, urljoin, urlparse
 
 import feedparser
 import httpx
@@ -29,18 +33,23 @@ import yaml
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-HTTP_TIMEOUT = 8.0
+HTTP_TIMEOUT = 10.0
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ARTICLE_CHARS = 35_000
-MAX_FEED_ARTICLES = 240
+MAX_FEED_ARTICLES = 300
 MAX_PER_SOURCE = 12
+MAX_FALLBACK_PER_SOURCE = 8
 MAX_AGE_HOURS = 36
 SIMILARITY_THRESHOLD = 0.58
 
-USER_AGENT = (
-    "Mozilla/5.0 (compatible; KiKhoborPersonalReader/3.0; "
-    "+https://github.com/carakaholistic/ki-khobor)"
-)
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/rss+xml, application/xml, text/xml, text/html;q=0.9, */*;q=0.8",
+    "Accept-Language": "en-IN,en;q=0.9,bn-IN;q=0.8,bn;q=0.7",
+}
 
 DEFAULT_BLOCKED_DOMAINS = [
     ".bd",
@@ -53,6 +62,128 @@ DEFAULT_BLOCKED_DOMAINS = [
     "samakal.com",
     "dhakatribune.com",
 ]
+
+ALLOWED_LOCAL_SLUGS = {
+    "kolkata",
+    "calcutta",
+    "howrah",
+    "haora",
+    "south-bengal",
+    "southbengal",
+    "dakshin-banga",
+    "west-bengal",
+    "westbengal",
+    "bengal",
+}
+
+EXCLUDED_CITY_OR_REGION_SLUGS = {
+    "delhi",
+    "new-delhi",
+    "delhi-news",
+    "delhi-ncr",
+    "ncr",
+    "noida",
+    "noida-news",
+    "gurugram",
+    "gurugram-news",
+    "gurgaon",
+    "faridabad",
+    "ghaziabad",
+    "mumbai",
+    "mumbai-news",
+    "pune",
+    "pune-news",
+    "nagpur",
+    "thane",
+    "navi-mumbai",
+    "maharashtra",
+    "bengaluru",
+    "bengaluru-news",
+    "bangalore",
+    "bangalore-news",
+    "mysuru",
+    "mysore",
+    "karnataka",
+    "chennai",
+    "chennai-news",
+    "madras",
+    "coimbatore",
+    "madurai",
+    "tamil-nadu",
+    "tamilnadu",
+    "hyderabad",
+    "hyderabad-news",
+    "secunderabad",
+    "telangana",
+    "vijayawada",
+    "visakhapatnam",
+    "andhra-pradesh",
+    "kochi",
+    "cochin",
+    "thiruvananthapuram",
+    "kozhikode",
+    "kerala",
+    "ahmedabad",
+    "surat",
+    "vadodara",
+    "rajkot",
+    "gujarat",
+    "jaipur",
+    "jaipur-news",
+    "jodhpur",
+    "udaipur",
+    "rajasthan",
+    "lucknow",
+    "lucknow-news",
+    "kanpur",
+    "varanasi",
+    "agra",
+    "prayagraj",
+    "allahabad",
+    "meerut",
+    "uttar-pradesh",
+    "patna",
+    "patna-news",
+    "bihar",
+    "bhopal",
+    "bhopal-news",
+    "indore",
+    "indore-news",
+    "madhya-pradesh",
+    "chandigarh",
+    "chandigarh-news",
+    "ludhiana",
+    "amritsar",
+    "punjab",
+    "haryana",
+    "bhubaneswar",
+    "cuttack",
+    "odisha",
+    "guwahati",
+    "assam",
+    "ranchi",
+    "ranchi-news",
+    "jamshedpur",
+    "jharkhand",
+    "raipur",
+    "chhattisgarh",
+    "dehradun",
+    "dehradun-news",
+    "uttarakhand",
+    "shimla",
+    "himachal-pradesh",
+    "srinagar",
+    "jammu",
+    "jammu-and-kashmir",
+    "goa",
+    "north-east",
+    "northeast",
+    "north-bengal",
+    "northbengal",
+    "uttarbanga",
+}
+
+CITY_CONTAINER_SEGMENTS = {"city", "cities", "metro", "metros", "state", "states", "local", "edition"}
 
 DISCOVERY_EXCLUDED_HOSTS = {
     "news.google.com",
@@ -95,6 +226,47 @@ def is_blocked(url: str, blocked_domains: list[str]) -> bool:
     if not host:
         return True
     return any(host.endswith(dom.lower()) or dom.lower() in host for dom in blocked_domains)
+
+
+def is_other_city_edition(url: str) -> bool:
+    """
+    Exclude non-Kolkata/Howrah/South-Bengal city & state edition URL paths
+    while preserving Kolkata, Howrah, South Bengal, and generalized National/International articles.
+    Checks only directory/section path segments so national headlines mentioning another city are kept.
+    """
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not host or "news.google.com" in host:
+        return False
+
+    segments = [seg.strip().lower() for seg in parsed.path.split("/") if seg.strip()]
+    if len(segments) <= 1:
+        return False
+
+    # Inspect directory/section segments (exclude the final article slug / filename)
+    dir_segments = segments[:-1]
+
+    # Always allow explicit Kolkata / Howrah / South Bengal paths (unless explicitly north-bengal)
+    if any(seg in {"north-bengal", "northbengal", "uttarbanga"} for seg in dir_segments):
+        return True
+    if any(
+        seg in ALLOWED_LOCAL_SLUGS or any(loc in seg for loc in ("kolkata", "calcutta", "howrah", "south-bengal"))
+        for seg in dir_segments
+    ):
+        return False
+
+    # Check explicit city/state containers like /city/<name>/, /cities/<name>/, /states/<name>/
+    for idx, seg in enumerate(dir_segments):
+        if seg in EXCLUDED_CITY_OR_REGION_SLUGS:
+            return True
+        if seg in CITY_CONTAINER_SEGMENTS and idx + 1 < len(dir_segments):
+            next_seg = dir_segments[idx + 1]
+            if next_seg not in ALLOWED_LOCAL_SLUGS and not any(
+                loc in next_seg for loc in ("kolkata", "calcutta", "howrah", "south-bengal", "west-bengal", "bengal")
+            ):
+                return True
+
+    return False
 
 
 def parse_timestamp(entry: dict[str, Any]) -> datetime | None:
@@ -166,7 +338,6 @@ def load_all_sources() -> tuple[list[str], list[dict[str, str]]]:
                     }
                 )
 
-    # Fallback to sources.yaml only if feeds.txt is missing or empty
     if not sources:
         yaml_path = Path("sources.yaml")
         if yaml_path.exists():
@@ -228,48 +399,117 @@ def discover_feed_url(client: httpx.Client, url: str) -> str:
     return url
 
 
-def fetch_ad_free_text(client: httpx.Client, url: str) -> str:
+def fetch_via_reader_proxy(client: httpx.Client, url: str) -> str:
+    """Clean fallback for Google News JS redirects & Cloudflare-protected news articles."""
     try:
-        with client.stream("GET", url, follow_redirects=True) as resp:
-            if resp.status_code != 200:
-                return ""
-            chunks = []
-            total = 0
-            for chunk in resp.iter_bytes():
-                total += len(chunk)
-                if total > MAX_BYTES:
-                    return ""
-                chunks.append(chunk)
-            html = b"".join(chunks).decode("utf-8", errors="ignore")
+        resp = client.get(
+            f"https://r.jina.ai/{url}",
+            headers={"Accept": "text/plain"},
+            timeout=7.0,
+            follow_redirects=True,
+        )
+        if resp.status_code != 200 or not resp.text:
+            return ""
+        raw = resp.text
+        marker = raw.find("Markdown Content:")
+        content = raw[marker + 17:] if marker != -1 else raw
+        lines: list[str] = []
+        seen: set[str] = set()
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if (
+                not line
+                or line.startswith(("![", "#", "* ", "- ", "Title:", "URL Source:", "Published Time:"))
+            ):
+                continue
+            line = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", line)
+            line = strip_html(line)
+            low = line.lower()
+            if len(line) < 45:
+                continue
+            if any(
+                noise in low
+                for noise in (
+                    "cookie",
+                    "subscribe",
+                    "all rights reserved",
+                    "sign in",
+                    "privacy policy",
+                    "advertisement",
+                )
+            ):
+                continue
+            if line not in seen:
+                seen.add(line)
+                lines.append(line)
+            if len(lines) >= 18:
+                break
+        return clean_whitespace("\n\n".join(lines))[:MAX_ARTICLE_CHARS]
     except Exception:
         return ""
 
-    extracted = trafilatura.extract(
-        html,
-        include_comments=False,
-        include_tables=False,
-        include_images=False,
-        include_links=False,
-        no_fallback=False,
-    )
-    if not extracted:
-        return ""
-    cleaned = clean_whitespace(extracted)
-    if len(cleaned) < 120 or len(cleaned) > MAX_ARTICLE_CHARS:
-        return ""
-    return cleaned
+
+def fetch_ad_free_text(client: httpx.Client, url: str) -> str:
+    is_gnews = "news.google.com" in url.lower()
+    if not is_gnews:
+        try:
+            with client.stream("GET", url, follow_redirects=True) as resp:
+                if resp.status_code == 200:
+                    chunks = []
+                    total = 0
+                    for chunk in resp.iter_bytes():
+                        total += len(chunk)
+                        if total > MAX_BYTES:
+                            chunks = []
+                            break
+                        chunks.append(chunk)
+                    if chunks:
+                        html = b"".join(chunks).decode("utf-8", errors="ignore")
+                        extracted = trafilatura.extract(
+                            html,
+                            include_comments=False,
+                            include_tables=False,
+                            include_images=False,
+                            include_links=False,
+                            no_fallback=False,
+                        )
+                        if extracted:
+                            cleaned = clean_whitespace(extracted)
+                            if 120 <= len(cleaned) <= MAX_ARTICLE_CHARS:
+                                return cleaned
+        except Exception:
+            pass
+
+    return fetch_via_reader_proxy(client, url)
 
 
-def extract_rss_summary(entry: dict[str, Any], title: str) -> str:
+def extract_rss_summary(entry: dict[str, Any], title: str, source_name: str = "") -> str:
     raw = ""
     if entry.get("content") and isinstance(entry["content"], list):
         raw = entry["content"][0].get("value", "") or ""
     if not raw:
         raw = entry.get("summary") or entry.get("description") or ""
     cleaned = strip_html(raw)
-    if len(cleaned) < 40 or cleaned.lower() == title.lower():
+    low = cleaned.lower()
+    if (
+        len(cleaned) < 35
+        or low == title.lower()
+        or (source_name and low == f"{title} {source_name}".lower())
+    ):
         return ""
     return cleaned[:MAX_ARTICLE_CHARS]
+
+
+def clean_google_news_title(title: str, source_name: str) -> str:
+    if " - " in title:
+        left, right = title.rsplit(" - ", 1)
+        if len(left) > 15 and (
+            right.strip().lower() == source_name.lower()
+            or source_name.lower() in right.strip().lower()
+            or right.strip().lower() in source_name.lower()
+        ):
+            return left.strip()
+    return title
 
 
 def extractive_gist(text: str, lang: str) -> str:
@@ -278,7 +518,7 @@ def extractive_gist(text: str, lang: str) -> str:
     else:
         parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", text) if len(p.strip()) > 25]
     if not parts:
-        return text[:220].rsplit(" ", 1)[0] + "..."
+        return text[:220].rsplit(" ", 1)[0] + ("..." if len(text) > 220 else "")
     return " ".join(parts[:2])[:320].strip()
 
 
@@ -417,6 +657,62 @@ def discover_kolkata_suggestion(
     return meta[best_dom]
 
 
+def collect_from_feed(
+    client: httpx.Client,
+    src: dict[str, str],
+    feed_url: str,
+    blocked: list[str],
+    now_utc: datetime,
+    seen_urls: set[str],
+    max_items: int,
+    allow_title_fallback: bool = False,
+) -> list[dict[str, Any]]:
+    collected: list[dict[str, Any]] = []
+    try:
+        resp = client.get(feed_url, follow_redirects=True)
+        if resp.status_code != 200:
+            return collected
+        parsed = feedparser.parse(resp.text)
+    except Exception:
+        return collected
+
+    for entry in parsed.entries:
+        if len(collected) >= max_items:
+            break
+        link = (entry.get("link") or "").strip()
+        raw_title = clean_whitespace(entry.get("title") or "")
+        title = clean_google_news_title(raw_title, src["name"])
+        if not link or not title or link in seen_urls or is_blocked(link, blocked) or is_other_city_edition(link):
+            continue
+
+        pub_dt = parse_timestamp(entry)
+        if not is_within_36_hours(pub_dt, now_utc):
+            continue
+
+        body = fetch_ad_free_text(client, link)
+        if not body:
+            body = extract_rss_summary(entry, title, src["name"])
+        if not body and allow_title_fallback:
+            body = title
+        if not body:
+            continue
+
+        seen_urls.add(link)
+        collected.append(
+            {
+                "id": hashlib.sha256(link.encode("utf-8")).hexdigest()[:16],
+                "headline": title,
+                "source": src["name"],
+                "lang": src["lang"],
+                "region": src["region"],
+                "published_at": pub_dt.isoformat(),
+                "full_text": body,
+                "canonical_url": link,
+            }
+        )
+    return collected
+
+
 def write_status_page(out_dir: Path, article_count: int, portal_count: int, generated_at: str) -> None:
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -450,51 +746,75 @@ def main() -> None:
     now_utc = datetime.now(timezone.utc)
     raw_articles: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
+    per_source_counts: Counter[str] = Counter()
 
-    with httpx.Client(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT}) as client:
+    with httpx.Client(timeout=HTTP_TIMEOUT, headers=BROWSER_HEADERS) as client:
+        # 1. Try all direct RSS feeds listed in feeds.txt
         for src in sources:
             feed_url = discover_feed_url(client, src["feed_url"])
-            try:
-                resp = client.get(feed_url, follow_redirects=True)
-                if resp.status_code != 200:
-                    continue
-                parsed = feedparser.parse(resp.text)
-            except Exception:
+            found = collect_from_feed(
+                client=client,
+                src=src,
+                feed_url=feed_url,
+                blocked=blocked,
+                now_utc=now_utc,
+                seen_urls=seen_urls,
+                max_items=MAX_PER_SOURCE,
+            )
+            raw_articles.extend(found)
+            per_source_counts[src["name"]] += len(found)
+
+        # 2. Automatic Google News site-RSS fallback for ANY newspaper that returned 0 articles:
+        #    Step A: Strictly Kolkata / Howrah / South Bengal edition first
+        #    Step B: If none found, fall back to generalized national version (still filtering other cities)
+        for portal in portals:
+            name = portal["name"]
+            dom = portal["domain"]
+            lang = portal["lang"]
+            if per_source_counts[name] > 0 or not dom:
                 continue
-
-            count = 0
-            for entry in parsed.entries:
-                if count >= MAX_PER_SOURCE:
-                    break
-                link = (entry.get("link") or "").strip()
-                title = clean_whitespace(entry.get("title") or "")
-                if not link or not title or link in seen_urls or is_blocked(link, blocked):
-                    continue
-
-                pub_dt = parse_timestamp(entry)
-                if not is_within_36_hours(pub_dt, now_utc):
-                    continue
-
-                body = fetch_ad_free_text(client, link)
-                if not body:
-                    body = extract_rss_summary(entry, title)
-                if not body:
-                    continue
-
-                seen_urls.add(link)
-                raw_articles.append(
-                    {
-                        "id": hashlib.sha256(link.encode("utf-8")).hexdigest()[:16],
-                        "headline": title,
-                        "source": src["name"],
-                        "lang": src["lang"],
-                        "region": src["region"],
-                        "published_at": pub_dt.isoformat(),
-                        "full_text": body,
-                        "canonical_url": link,
-                    }
+            lang_qs = "hl=bn&gl=IN&ceid=IN:bn" if lang == "bn" else "hl=en-IN&gl=IN&ceid=IN:en"
+            local_query = (
+                f'site:{dom} (কলকাতা OR হাওড়া OR দক্ষিণবঙ্গ OR পশ্চিমবঙ্গ) when:2d'
+                if lang == "bn"
+                else f'site:{dom} (Kolkata OR Howrah OR "South Bengal" OR "West Bengal") when:2d'
+            )
+            local_url = f"https://news.google.com/rss/search?q={quote_plus(local_query)}&{lang_qs}"
+            fallback_src = {
+                "name": name,
+                "lang": lang,
+                "region": "kolkata",
+                "feed_url": local_url,
+            }
+            found = collect_from_feed(
+                client=client,
+                src=fallback_src,
+                feed_url=local_url,
+                blocked=blocked,
+                now_utc=now_utc,
+                seen_urls=seen_urls,
+                max_items=MAX_FALLBACK_PER_SOURCE,
+                allow_title_fallback=True,
+            )
+            mode = "Kolkata/Howrah/South Bengal"
+            if not found:
+                national_url = f"https://news.google.com/rss/search?q={quote_plus(f'site:{dom} when:2d')}&{lang_qs}"
+                fallback_src["region"] = "national"
+                fallback_src["feed_url"] = national_url
+                found = collect_from_feed(
+                    client=client,
+                    src=fallback_src,
+                    feed_url=national_url,
+                    blocked=blocked,
+                    now_utc=now_utc,
+                    seen_urls=seen_urls,
+                    max_items=MAX_FALLBACK_PER_SOURCE,
+                    allow_title_fallback=True,
                 )
-                count += 1
+                mode = "National"
+            raw_articles.extend(found)
+            per_source_counts[name] += len(found)
+            print(f"[Fallback:{mode}] {name} ({dom}) -> {len(found)} fresh articles")
 
         deduped = deduplicate_and_select_best(raw_articles)
         deduped.sort(key=lambda a: a["published_at"], reverse=True)
@@ -524,7 +844,8 @@ def main() -> None:
         encoding="utf-8",
     )
     write_status_page(out_dir, len(deduped), len(portals), generated_at)
-    print(f"Published {len(deduped)} fresh (<=36h) articles from {len(portals)} portals to public/feed.json")
+    summary = ", ".join(f"{p['name']}={per_source_counts[p['name']]}" for p in portals)
+    print(f"Published {len(deduped)} fresh (<=36h) articles from {len(portals)} portals: {summary}")
 
 
 if __name__ == "__main__":
